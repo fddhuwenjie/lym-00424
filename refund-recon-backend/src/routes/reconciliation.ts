@@ -6,9 +6,16 @@ import {
   getReconDetail,
   markDiffProcessed,
   getReconItems,
+  processDiff,
+  getItemLogs,
 } from '../services/reconciliation';
-import { exportReconDiffCsv, exportRefundsCsv, listExportRecords } from '../services/export';
-import { ApiResponse, ReconImportRequest } from '../types';
+import {
+  exportReconDiffCsv,
+  exportRefundsCsv,
+  listExportRecords,
+  exportFullReportCsv,
+} from '../services/export';
+import { ApiResponse, ReconImportRequest, ProcessDiffRequest, ExportRefundRequest, ExportReconRequest } from '../types';
 
 const router = Router();
 
@@ -22,11 +29,12 @@ function handleError(res: Response, error: unknown): void {
   const parts = msg.split(':');
   const code = parts.length > 1 ? parts[0] : 'INTERNAL_ERROR';
   const detail = parts.length > 1 ? parts.slice(1).join(':') : msg;
-  const status = code === 'BATCH_NOT_FOUND' || code === 'ITEM_NOT_FOUND'
-    ? 404
-    : code === 'ALREADY_PROCESSED'
-    ? 400
-    : 500;
+  const status =
+    code === 'BATCH_NOT_FOUND' || code === 'ITEM_NOT_FOUND'
+      ? 404
+      : code === 'ALREADY_PROCESSED' || code === 'ALREADY_CLOSED'
+      ? 400
+      : 500;
   res.status(status).json({ success: false, error: code, message: detail } as ApiResponse);
 }
 
@@ -80,7 +88,8 @@ router.get('/reconciliation/batches/:id/detail', (req: Request, res: Response) =
 router.get('/reconciliation/batches/:id/items', (req: Request, res: Response) => {
   try {
     const status = req.query.status as string | undefined;
-    const items = getReconItems(param(req, 'id'), status);
+    const closeStatus = req.query.close_status as string | undefined;
+    const items = getReconItems(param(req, 'id'), status, closeStatus);
     res.json({ success: true, data: items } as ApiResponse);
   } catch (e) {
     handleError(res, e);
@@ -96,10 +105,42 @@ router.post('/reconciliation/items/:id/process', (req: Request, res: Response) =
   }
 });
 
+router.post('/reconciliation/items/:id/update', (req: Request, res: Response) => {
+  try {
+    const body = req.body as ProcessDiffRequest;
+    if (
+      body.process_note === undefined &&
+      body.responsible_person === undefined &&
+      body.close_status === undefined
+    ) {
+      res.status(400).json({
+        success: false,
+        error: 'MISSING_PARAMS',
+        message: '至少需要提供 process_note / responsible_person / close_status 中的一项',
+      });
+      return;
+    }
+    const item = processDiff(param(req, 'id'), body);
+    res.json({ success: true, data: item } as ApiResponse);
+  } catch (e) {
+    handleError(res, e);
+  }
+});
+
+router.get('/reconciliation/items/:id/logs', (req: Request, res: Response) => {
+  try {
+    const logs = getItemLogs(param(req, 'id'));
+    res.json({ success: true, data: logs } as ApiResponse);
+  } catch (e) {
+    handleError(res, e);
+  }
+});
+
 router.post('/export/refunds', (req: Request, res: Response) => {
   try {
-    const status = req.query.status as string | undefined;
-    const result = exportRefundsCsv(status);
+    const body = req.body as ExportRefundRequest;
+    const status = (req.query.status as string | undefined) || body.status;
+    const result = exportRefundsCsv(status, body);
     res.json({ success: true, data: result } as ApiResponse);
   } catch (e) {
     handleError(res, e);
@@ -108,7 +149,18 @@ router.post('/export/refunds', (req: Request, res: Response) => {
 
 router.post('/export/reconciliation/:batchId', (req: Request, res: Response) => {
   try {
-    const result = exportReconDiffCsv(param(req, 'batchId'));
+    const body = req.body as ExportReconRequest;
+    const result = exportReconDiffCsv(param(req, 'batchId'), body);
+    res.json({ success: true, data: result } as ApiResponse);
+  } catch (e) {
+    handleError(res, e);
+  }
+});
+
+router.post('/export/full-report/:batchId', (req: Request, res: Response) => {
+  try {
+    const body = req.body as ExportReconRequest;
+    const result = exportFullReportCsv(param(req, 'batchId'), body);
     res.json({ success: true, data: result } as ApiResponse);
   } catch (e) {
     handleError(res, e);

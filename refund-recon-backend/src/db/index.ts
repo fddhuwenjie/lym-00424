@@ -12,6 +12,21 @@ export function getDb(): Database.Database {
   return db;
 }
 
+function columnExists(tableName: string, columnName: string): boolean {
+  const rows = db!.prepare(`PRAGMA table_info(${tableName})`).all() as { name: string }[];
+  return rows.some((r) => r.name === columnName);
+}
+
+function addColumnIfNotExists(
+  tableName: string,
+  columnName: string,
+  columnDef: string
+): void {
+  if (!columnExists(tableName, columnName)) {
+    db!.prepare(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDef}`).run();
+  }
+}
+
 export function initDb(): Database.Database {
   db = new Database(DB_PATH);
   db.pragma('journal_mode = WAL');
@@ -82,12 +97,56 @@ export function initDb(): Database.Database {
       row_count INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+  `);
 
+  addColumnIfNotExists('refunds', 'refund_batch_no', 'TEXT');
+  addColumnIfNotExists('refunds', 'risk_level', "TEXT NOT NULL DEFAULT 'low'");
+  addColumnIfNotExists('refunds', 'risk_reason', 'TEXT');
+  addColumnIfNotExists('refunds', 'review_status', "TEXT NOT NULL DEFAULT 'not_required'");
+  addColumnIfNotExists('refunds', 'reviewer', 'TEXT');
+  addColumnIfNotExists('refunds', 'review_comment', 'TEXT');
+  addColumnIfNotExists('refunds', 'reviewed_at', 'TEXT');
+  addColumnIfNotExists('refunds', 'operator', 'TEXT');
+  addColumnIfNotExists('refunds', 'batch_index', 'INTEGER NOT NULL DEFAULT 1');
+
+  addColumnIfNotExists('recon_items', 'refund_amount', 'REAL');
+  addColumnIfNotExists('recon_items', 'payment_refund_amount', 'REAL');
+  addColumnIfNotExists('recon_items', 'process_note', 'TEXT');
+  addColumnIfNotExists('recon_items', 'responsible_person', 'TEXT');
+  addColumnIfNotExists('recon_items', 'close_status', "TEXT NOT NULL DEFAULT 'open'");
+  addColumnIfNotExists('recon_items', 'closed_at', 'TEXT');
+  addColumnIfNotExists('recon_items', 'closed_by', 'TEXT');
+  addColumnIfNotExists('recon_items', 'updated_at', "TEXT NOT NULL DEFAULT (datetime('now'))");
+
+  addColumnIfNotExists('operation_logs', 'operator', 'TEXT');
+
+  addColumnIfNotExists('export_records', 'filters', 'TEXT');
+  addColumnIfNotExists('export_records', 'generated_at', 'TEXT');
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS refund_review_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      refund_id TEXT NOT NULL,
+      refund_no TEXT NOT NULL,
+      reviewer TEXT NOT NULL,
+      action TEXT NOT NULL CHECK(action IN ('approve', 'reject')),
+      comment TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (refund_id) REFERENCES refunds(id)
+    );
+  `);
+
+  db.exec(`
     CREATE INDEX IF NOT EXISTS idx_refunds_order_id ON refunds(order_id);
     CREATE INDEX IF NOT EXISTS idx_refunds_status ON refunds(status);
+    CREATE INDEX IF NOT EXISTS idx_refunds_batch_no ON refunds(refund_batch_no);
+    CREATE INDEX IF NOT EXISTS idx_refunds_review_status ON refunds(review_status);
     CREATE INDEX IF NOT EXISTS idx_recon_items_batch_id ON recon_items(batch_id);
     CREATE INDEX IF NOT EXISTS idx_recon_items_status ON recon_items(status);
+    CREATE INDEX IF NOT EXISTS idx_recon_items_close_status ON recon_items(close_status);
     CREATE INDEX IF NOT EXISTS idx_operation_logs_entity ON operation_logs(entity_type, entity_id);
+    CREATE INDEX IF NOT EXISTS idx_refund_reviews_refund_id ON refund_review_records(refund_id);
+    CREATE INDEX IF NOT EXISTS idx_export_records_type ON export_records(type);
   `);
 
   return db;
